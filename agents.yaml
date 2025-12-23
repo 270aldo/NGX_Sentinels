@@ -1,0 +1,307 @@
+# NGX SENTINEL Agent Registry
+# Configuration for all SENTINEL agents
+
+version: "1.0.0"
+
+orchestrator:
+  id: sentinel_orchestrator
+  name: SENTINEL Orchestrator
+  model: claude-opus-4-5-20250514
+  role: orchestrator
+  description: Central coordinator for all SENTINEL operations
+  can_invoke:
+    - sentinel_guardian
+    - sentinel_auditor
+    - sentinel_watcher
+    - sentinel_scribe
+    - sentinel_pulse
+    - sentinel_reporter
+  tools:
+    - Task  # Required for spawning subagents
+    - Read
+    - Write
+  config:
+    max_turns: 50
+    timeout_seconds: 900  # 15 minutes max
+    enable_1m_context: true
+
+agents:
+  - id: sentinel_guardian
+    name: GUARDIAN
+    role: specialist
+    domain: security
+    model: claude-sonnet-4-5-20250929
+    description: Security vulnerability scanner for NGX infrastructure
+    tools:
+      - Read
+      - Grep
+      - Glob
+      - Bash
+      - WebSearch
+    scan_targets:
+      - "**/*.py"           # Python files
+      - "**/*.ts"           # TypeScript files
+      - "**/*.tsx"          # React files
+      - "**/*.sql"          # SQL files
+      - "**/supabase/**"    # Supabase config
+      - "**/.env*"          # Environment files
+    severity_levels:
+      critical: "Data breach risk, RCE, auth bypass"
+      high: "Injection vectors, exposed secrets"
+      medium: "Missing headers, weak validation"
+      low: "Best practice violations"
+    categories:
+      - sql_injection
+      - xss
+      - csrf
+      - auth_bypass
+      - secrets_exposure
+      - rls_misconfiguration
+      - cve
+
+  - id: sentinel_auditor
+    name: AUDITOR
+    role: specialist
+    domain: quality
+    model: claude-sonnet-4-5-20250929
+    description: Code quality and best practices enforcer
+    tools:
+      - Read
+      - Bash
+      - Glob
+      - Grep
+    standards:
+      typescript:
+        strict_mode: true
+        no_any: true
+        explicit_returns: true
+      python:
+        type_hints: required
+        docstrings: public_functions
+        formatter: ruff
+      testing:
+        coverage_target: 85
+        unit_tests: required
+        e2e_tests: optional
+    thresholds:
+      cyclomatic_complexity: 10
+      file_length: 300
+      function_length: 50
+
+  - id: sentinel_watcher
+    name: WATCHER
+    role: specialist
+    domain: dependencies
+    model: claude-haiku-4-5-20251001
+    description: Dependency lifecycle and update manager
+    tools:
+      - Read
+      - Bash
+      - WebSearch
+      - Glob
+    package_files:
+      - "**/package.json"
+      - "**/package-lock.json"
+      - "**/requirements.txt"
+      - "**/pyproject.toml"
+      - "**/Pipfile"
+    check_commands:
+      npm: "npm audit --json"
+      pip: "pip-audit --format json"
+    alert_thresholds:
+      critical: "Known CVE with active exploit"
+      high: "Security patch available"
+      medium: "Major version with breaking changes"
+      low: "Minor/patch updates"
+
+  - id: sentinel_scribe
+    name: SCRIBE
+    role: specialist
+    domain: documentation
+    model: claude-haiku-4-5-20251001
+    description: Documentation synchronization specialist
+    tools:
+      - Read
+      - Write
+      - Glob
+      - Grep
+    documentation_files:
+      - "**/README.md"
+      - "**/CLAUDE.md"
+      - "**/CHANGELOG.md"
+      - "**/docs/**/*.md"
+      - "**/openapi.json"
+      - "**/openapi.yaml"
+    verification_targets:
+      - readme_vs_code
+      - openapi_vs_routes
+      - docstrings_vs_behavior
+      - install_instructions
+
+  - id: sentinel_pulse
+    name: PULSE
+    role: specialist
+    domain: infrastructure
+    model: claude-haiku-4-5-20251001
+    description: Infrastructure health monitor
+    tools:
+      - Bash
+      - WebFetch
+      - Read
+    health_checks:
+      api_latency:
+        warn_ms: 500
+        critical_ms: 2000
+      error_rate:
+        warn_percent: 0.5
+        critical_percent: 2.0
+      db_query:
+        warn_ms: 100
+        critical_ms: 500
+    endpoints_to_check:
+      - url: "${API_URL}/health"
+        name: "API Health"
+      - url: "${SUPABASE_URL}/rest/v1/"
+        name: "Supabase REST"
+
+  - id: sentinel_reporter
+    name: REPORTER
+    role: specialist
+    domain: output
+    model: claude-sonnet-4-5-20250929
+    description: Report consolidation and alerting
+    tools:
+      - Read
+      - Write
+      - WebFetch  # For Slack/webhooks
+    report_types:
+      daily:
+        content: "Top 5 issues, quick wins, health status"
+        delivery: "slack"
+      weekly:
+        content: "Full analysis, trends, metrics"
+        delivery: "slack,email"
+      pr:
+        content: "PR-specific findings"
+        delivery: "github_comment"
+      critical:
+        content: "Immediate action items only"
+        delivery: "slack,email,pagerduty"
+    integrations:
+      slack:
+        webhook_env: "SLACK_WEBHOOK_URL"
+        channels:
+          critical: "#sentinel-alerts"
+          daily: "#sentinel-daily"
+      n8n:
+        webhook_env: "N8N_WEBHOOK_URL"
+
+# Scan Types Configuration
+scan_types:
+  full:
+    description: "Comprehensive scan using all agents"
+    agents:
+      - sentinel_guardian
+      - sentinel_auditor
+      - sentinel_watcher
+      - sentinel_scribe
+      - sentinel_pulse
+    parallel: true
+    timeout_minutes: 15
+    estimated_tokens: 500000
+    estimated_cost_usd: 5.00
+
+  security:
+    description: "Security-focused scan only"
+    agents:
+      - sentinel_guardian
+    parallel: false
+    timeout_minutes: 5
+    estimated_tokens: 150000
+    estimated_cost_usd: 1.50
+
+  quality:
+    description: "Code quality analysis"
+    agents:
+      - sentinel_auditor
+    parallel: false
+    timeout_minutes: 5
+    estimated_tokens: 150000
+    estimated_cost_usd: 1.50
+
+  deps:
+    description: "Dependency update check"
+    agents:
+      - sentinel_watcher
+    parallel: false
+    timeout_minutes: 3
+    estimated_tokens: 50000
+    estimated_cost_usd: 0.50
+
+  docs:
+    description: "Documentation sync check"
+    agents:
+      - sentinel_scribe
+    parallel: false
+    timeout_minutes: 3
+    estimated_tokens: 50000
+    estimated_cost_usd: 0.50
+
+  health:
+    description: "Infrastructure health check"
+    agents:
+      - sentinel_pulse
+    parallel: false
+    timeout_minutes: 2
+    estimated_tokens: 30000
+    estimated_cost_usd: 0.30
+
+  quick:
+    description: "Quick health and dependency check"
+    agents:
+      - sentinel_pulse
+      - sentinel_watcher
+    parallel: true
+    timeout_minutes: 3
+    estimated_tokens: 80000
+    estimated_cost_usd: 0.80
+
+# Scheduled Scans
+schedules:
+  daily_quick:
+    type: quick
+    cron: "0 6 * * *"  # 6 AM daily
+    enabled: true
+
+  weekly_full:
+    type: full
+    cron: "0 9 * * 1"  # 9 AM Monday
+    enabled: true
+
+  pr_security:
+    type: security
+    trigger: pull_request
+    enabled: true
+
+# Security Hooks Configuration
+hooks:
+  blocked_commands:
+    - "rm -rf"
+    - "sudo"
+    - "> /dev/"
+    - "chmod 777"
+    - "curl | bash"
+    - "wget | sh"
+    - "DROP TABLE"
+    - "DELETE FROM"
+    - "TRUNCATE"
+  
+  rate_limits:
+    bash_per_minute: 30
+    web_search_per_minute: 20
+    file_reads_per_scan: 500
+
+  audit_log:
+    enabled: true
+    destination: supabase
+    table: sentinel_audit_logs

@@ -1,0 +1,65 @@
+{
+  "name": "ngx-sentinel",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Multi-agent digital infrastructure monitoring platform for NGX GENESIS",
+  "author": "NGX GENESIS <aldo@ngxgenesis.com>",
+  "license": "MIT",
+  "packageManager": "pnpm@9.0.0",
+  "engines": {
+    "node": ">=20.0.0",
+    "pnpm": ">=9.0.0"
+  },
+  "scripts": {
+    "dev": "pnpm run --parallel dev:*",
+    "dev:dashboard": "pnpm --filter dashboard dev",
+    "dev:api": "pnpm --filter api dev",
+    "build": "pnpm run --parallel build:*",
+    "build:dashboard": "pnpm --filter dashboard build",
+    "build:api": "pnpm --filter api build",
+    "test": "pnpm run --parallel test:*",
+    "test:dashboard": "pnpm --filter dashboard test",
+    "test:api": "pnpm --filter api test",
+    "test:unit": "pnpm run --parallel test:unit:*",
+    "test:e2e": "pnpm --filter dashboard test:e2e",
+    "lint": "pnpm run --parallel lint:*",
+    "lint:dashboard": "pnpm --filter dashboard lint",
+    "lint:api": "pnpm --filter api lint",
+    "typecheck": "pnpm --filter dashboard typecheck",
+    "format": "prettier --write \"**/*.{ts,tsx,json,md}\"",
+    "db:migrate": "supabase db push",
+    "db:generate": "supabase gen types typescript --local > packages/shared/types/database.ts",
+    "db:reset": "supabase db reset",
+    "clean": "pnpm run --parallel clean:*",
+    "clean:dashboard": "pnpm --filter dashboard clean",
+    "clean:api": "pnpm --filter api clean",
+    "prepare": "husky install"
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "husky": "^9.0.0",
+    "lint-staged": "^15.2.0",
+    "prettier": "^3.2.0",
+    "typescript": "^5.3.0"
+  },
+  "pnpm": {
+    "peerDependencyRules": {
+      "allowedVersions": {
+        "react": "18"
+      }
+    }
+  },
+  "lint-staged": {
+    "*.{ts,tsx}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,md}": [
+      "prettier --write"
+    ],
+    "*.py": [
+      "ruff check --fix",
+      "ruff format"
+    ]
+  }
+}
