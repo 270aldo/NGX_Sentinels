@@ -1,6 +1,6 @@
 # NGX SENTINEL
 
-Multi-agent digital infrastructure monitoring platform for NGX GENESIS. Dashboard (Next.js/Vercel) + Agent System (Claude Agent SDK/Python) + API (FastAPI).
+Multi-agent digital infrastructure monitoring platform for NGX GENESIS. Dashboard (Next.js/Vercel) + Agent System (Python/Anthropic SDK) + API (FastAPI).
 
 ## Quick Start
 
@@ -42,7 +42,7 @@ pnpm dev:api          # FastAPI on :8000
 ## Project Structure
 
 ```
-ngx-sentinel/
+NGX_Sentinels/
 ├── apps/
 │   ├── dashboard/              # Next.js 15 frontend
 │   │   ├── app/                # App router pages
@@ -52,15 +52,15 @@ ngx-sentinel/
 │   │   │   ├── repos/          # Repository management
 │   │   │   └── settings/       # Configuration
 │   │   ├── components/         # React components
-│   │   │   ├── layout/         # Layout components
+│   │   │   ├── layout/         # Layout (sidebar, header)
 │   │   │   ├── dashboard/      # Dashboard-specific
-│   │   │   ├── findings/       # Findings components
-│   │   │   └── common/         # Shared components
+│   │   │   ├── ngx/            # NGX Design System components
+│   │   │   ├── scan/           # Scan components (trigger, progress modal)
+│   │   │   └── ui/             # shadcn/ui base components
 │   │   ├── lib/                # Utilities
-│   │   │   ├── api.ts          # API client
-│   │   │   ├── supabase.ts     # Supabase client
-│   │   │   └── utils.ts        # Helpers
+│   │   │   └── api.ts          # API client
 │   │   └── hooks/              # Custom React hooks
+│   │       └── use-sse-scan.ts # SSE streaming hook for scans
 │   │
 │   └── api/                    # FastAPI backend
 │       ├── routers/            # API route handlers
@@ -70,44 +70,217 @@ ngx-sentinel/
 │       │   ├── repos.py        # /api/v1/repos/*
 │       │   └── webhooks.py     # /api/v1/webhooks/*
 │       ├── services/
-│       │   ├── sentinel/       # Agent system
-│       │   │   ├── orchestrator.py   # Main orchestrator
-│       │   │   ├── agents/           # Specialist agents
-│       │   │   │   ├── guardian.py   # Security
-│       │   │   │   ├── auditor.py    # Quality
-│       │   │   │   ├── watcher.py    # Dependencies
-│       │   │   │   ├── scribe.py     # Documentation
-│       │   │   │   ├── pulse.py      # Infrastructure
-│       │   │   │   └── reporter.py   # Output
-│       │   │   └── hooks.py          # SDK hooks
-│       │   └── github/         # GitHub integration
+│       │   └── sentinel/       # Agent system
+│       │       ├── orchestrator.py   # Main orchestrator
+│       │       ├── hooks.py          # Security hooks (rate limiting, blocking)
+│       │       ├── agents/           # Specialist agents
+│       │       │   ├── guardian.py   # Security scanning
+│       │       │   ├── auditor.py    # Code quality
+│       │       │   ├── watcher.py    # Dependencies
+│       │       │   ├── scribe.py     # Documentation
+│       │       │   ├── pulse.py      # Infrastructure health
+│       │       │   └── reporter.py   # Report generation
+│       │       └── sdk/              # Custom SDK implementation
+│       │           ├── agent.py      # Agent execution logic
+│       │           ├── types.py      # Type definitions
+│       │           └── tools.py      # Tool implementations
 │       ├── models/             # Pydantic models
 │       ├── core/               # Core utilities
 │       │   ├── config.py       # Settings
-│       │   └── security.py     # Auth
+│       │   └── supabase.py     # Database client
 │       └── main.py             # FastAPI app
 │
-├── packages/
-│   └── shared/                 # Shared code
-│       └── types/              # TypeScript types
+├── .claude/                    # Claude Code configuration
+│   └── skills/                 # Custom skills
+│       └── ngx-design-system/  # NGX Design System skill
 │
-├── supabase/
-│   └── migrations/             # Database migrations
-│
-└── .github/
-    └── workflows/              # CI/CD
+├── agents.yaml                 # Agent registry configuration
+├── MASTER_PROMPT.md           # Project documentation
+├── PRD.md                     # Product requirements
+└── .env.example               # Environment template
+```
+
+## Agent System Architecture
+
+### Overview
+
+SENTINEL uses a multi-agent orchestration pattern built on the Anthropic Python SDK. The orchestrator spawns specialist agents to analyze different aspects of infrastructure security.
+
+### Agent Registry (`agents.yaml`)
+
+All agents are configured in `agents.yaml`:
+
+| Agent | Domain | Model | Purpose |
+|-------|--------|-------|---------|
+| GUARDIAN | Security | Sonnet | SQL injection, XSS, secrets, CVEs |
+| AUDITOR | Quality | Sonnet | Code quality, patterns, test coverage |
+| WATCHER | Dependencies | Haiku | Outdated packages, CVE scanning |
+| SCRIBE | Documentation | Haiku | README sync, OpenAPI validation |
+| PULSE | Infrastructure | Haiku | Health checks, latency, errors |
+| REPORTER | Output | Sonnet | Consolidate findings, generate reports |
+
+### Scan Types
+
+```python
+SCAN_AGENT_MAP = {
+    "full": ["guardian", "auditor", "watcher", "scribe", "pulse"],
+    "security": ["guardian"],
+    "quality": ["auditor"],
+    "deps": ["watcher"],
+    "docs": ["scribe"],
+    "health": ["pulse"],
+    "quick": ["pulse", "watcher"],
+}
+```
+
+### SDK Types (`apps/api/services/sentinel/sdk/types.py`)
+
+```python
+@dataclass
+class AgentDefinition:
+    description: str        # What the agent does
+    prompt: str            # System prompt
+    tools: list[str]       # Allowed tools
+    model: str = "sonnet"  # opus, sonnet, or haiku
+
+@dataclass
+class ClaudeAgentOptions:
+    agents: dict[str, AgentDefinition]
+    hooks: dict[str, list[HookMatcher]]
+    allowed_tools: list[str]
+    model: str = "claude-opus-4-5-20250514"
+    timeout_seconds: int = 900
+```
+
+### Hook System (`apps/api/services/sentinel/hooks.py`)
+
+Security guardrails implemented as pre/post tool hooks:
+
+- `log_all_actions`: Audit logging for all tool calls
+- `block_dangerous_commands`: Block `rm -rf`, `sudo`, SQL injection, etc.
+- `rate_limit_check`: Enforce per-tool rate limits (Bash: 30/min, WebSearch: 20/min)
+- `validate_file_paths`: Prevent path traversal attacks
+
+```python
+# Blocked command patterns
+BLOCKED_PATTERNS = [
+    "rm -rf", "sudo", "chmod 777", "curl | bash",
+    "DROP TABLE", "DELETE FROM", "TRUNCATE", ":(){:|:&};:"
+]
+```
+
+### Creating a New Agent
+
+1. Create agent file in `apps/api/services/sentinel/agents/`:
+
+```python
+# apps/api/services/sentinel/agents/myagent.py
+from ..sdk import AgentDefinition
+
+MYAGENT_AGENT = AgentDefinition(
+    description="Short description for routing decisions",
+    prompt="""
+    You are MYAGENT...
+
+    ## Output Format
+    Return findings as JSON:
+    ```json
+    {"findings": [...], "scan_summary": {...}}
+    ```
+    """,
+    tools=["Read", "Grep", "Glob"],
+    model="sonnet",  # or "haiku" for lighter tasks
+)
+```
+
+2. Register in `orchestrator.py`:
+
+```python
+from .agents.myagent import MYAGENT_AGENT
+
+SENTINEL_AGENTS = {
+    # ... existing agents ...
+    "myagent": MYAGENT_AGENT,
+}
+```
+
+3. Add to `agents.yaml` for configuration reference.
+
+## Dashboard Architecture
+
+### NGX Design System
+
+Custom dark-mode component library in `apps/dashboard/components/ngx/`:
+
+| Component | File | Purpose |
+|-----------|------|---------|
+| GlassCard | `glass-card.tsx` | Glassmorphism containers |
+| ScoreGauge | `score-gauge.tsx` | Circular security score display |
+| SeverityBadge | `severity-badge.tsx` | Critical/High/Medium/Low badges |
+| AgentAvatar | `agent-avatar.tsx` | Agent identification icons |
+| GlowButton | `glow-button.tsx` | Neon glow CTA buttons |
+
+### Design Tokens
+
+```css
+/* Primary - Electric Violet */
+--primary: #6D00FF;
+--primary-hover: #7D1AFF;
+
+/* Backgrounds */
+--background: #050505;
+--surface: #0A0A0A;
+
+/* Effects */
+backdrop-filter: blur(20px);
+border: 1px solid rgba(255, 255, 255, 0.1);
+box-shadow: 0 4px 30px rgba(0, 0, 0, 0.3);
+```
+
+**Important**: NEVER use cyan (#00D4FF) or blue (#3B82F6). Primary color is violet only.
+
+### SSE Streaming Hook
+
+Real-time scan progress via `hooks/use-sse-scan.ts`:
+
+```typescript
+const { status, agents, progress, startScan, cancelScan } = useSSEScan();
+
+// Start a scan
+startScan("full");
+
+// Track agent states
+agents.guardian.status; // "idle" | "running" | "completed" | "error"
+```
+
+### API Client Pattern
+
+```typescript
+// apps/dashboard/lib/api.ts
+export const api = {
+  scan: {
+    start: (type, repos) => fetchApi("/api/v1/scan/start", {...}),
+    get: (scanId) => fetchApi(`/api/v1/scan/${scanId}`),
+  },
+  findings: {
+    list: (params) => fetchApi("/api/v1/findings", {...}),
+    update: (id, data) => fetchApi(`/api/v1/findings/${id}`, {...}),
+  },
+};
 ```
 
 ## Code Style
 
 ### TypeScript (Dashboard)
+
 - Use TypeScript strict mode (`"strict": true`)
 - Explicit return types on all functions
 - No `any` - use `unknown` or proper types
 - Interface over type for objects
-- Prefer const assertions for literals
+- All UI components use shadcn/ui patterns
 
 ### Python (API)
+
 - Type hints on all functions
 - Docstrings for public functions
 - snake_case for functions/variables
@@ -115,175 +288,125 @@ ngx-sentinel/
 - Use Pydantic for all data validation
 
 ### React Patterns
+
 - Functional components only
 - Custom hooks for shared logic
 - Server Components by default (Next.js 15)
-- Client Components only when needed ('use client')
-- shadcn/ui for all UI components
+- Client Components only when needed (`'use client'`)
+- Icons from `lucide-react` only (no emojis)
 
 ### API Patterns
+
 - All responses: `{"data": ..., "meta": {...}, "errors": [...]}`
 - Use router prefixes: `/api/v1/resource`
 - Pydantic models for request/response
 - Dependency injection for services
 
-## Architecture Patterns
-
-### Agent System (Claude Agent SDK)
-```python
-# Orchestrator spawns specialist agents via Task tool
-options = ClaudeAgentOptions(
-    agents={
-        "guardian": AgentDefinition(...),
-        "auditor": AgentDefinition(...),
-    },
-    hooks={
-        'PreToolUse': [HookMatcher(hooks=[audit_log])],
-    }
-)
-
-# Agents communicate via structured JSON output
-# Reporter consolidates all findings
-```
-
-### State Management (Dashboard)
-```typescript
-// Zustand for client state
-const useFindingsStore = create<FindingsState>((set) => ({
-  findings: [],
-  setFindings: (findings) => set({ findings }),
-}));
-
-// TanStack Query for server state
-const { data } = useQuery({
-  queryKey: ['findings', filters],
-  queryFn: () => api.findings.list(filters),
-});
-```
-
-### API Client Pattern
-```typescript
-// lib/api.ts - centralized API client
-export const api = {
-  scan: {
-    start: (type: ScanType) => fetch('/api/v1/scan/start', {...}),
-    status: (id: string) => fetch(`/api/v1/scan/${id}`),
-  },
-  findings: {
-    list: (params: FindingsParams) => fetch('/api/v1/findings', {...}),
-    update: (id: string, data: Partial<Finding>) => fetch(...),
-  },
-};
-```
-
 ## Testing
 
 - **Framework**: Vitest (dashboard), pytest (API)
 - **E2E**: Playwright
-- **Coverage target**: 80%
+- **Coverage target**: 85%
 
 ```bash
+# Run all tests
+pnpm test
+
 # Run dashboard tests
 cd apps/dashboard && pnpm test
 
 # Run API tests
 cd apps/api && pytest
-
-# Run with coverage
-pnpm test:coverage
 ```
 
-IMPORTANT: Always run tests before committing. Run `pnpm test` from root.
+**IMPORTANT**: Always run tests before committing.
+
+## Environment Variables
+
+Required environment variables (see `.env.example`):
+
+```bash
+# Dashboard (apps/dashboard/.env.local)
+NEXT_PUBLIC_SUPABASE_URL=https://your-project.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
+NEXT_PUBLIC_API_URL=http://localhost:8000
+
+# API (apps/api/.env)
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_KEY=your-service-role-key
+ANTHROPIC_API_KEY=sk-ant-...
+GITHUB_APP_ID=123456
+GITHUB_APP_PRIVATE_KEY=base64-encoded-private-key
+GITHUB_WEBHOOK_SECRET=your-webhook-secret
+SLACK_WEBHOOK_URL=https://hooks.slack.com/services/... (optional)
+N8N_WEBHOOK_URL=https://your-n8n-instance.com/webhook/... (optional)
+```
 
 ## Common Tasks
 
-### Adding a new Agent
-
-1. Create agent file in `apps/api/services/sentinel/agents/`
-2. Follow pattern from `guardian.py`:
-```python
-from claude_agent_sdk import AgentDefinition
-
-AGENT_NAME_AGENT = AgentDefinition(
-    description="...",
-    prompt="...",
-    tools=["Read", "Grep", ...],
-    model="sonnet"  # or "haiku" for lighter tasks
-)
-```
-3. Register in `orchestrator.py` agents dict
-4. Add tests in `tests/agents/test_agent_name.py`
-
-### Adding a new Dashboard Page
+### Adding a New Dashboard Page
 
 1. Create folder in `apps/dashboard/app/`
 2. Add `page.tsx` (Server Component by default)
-3. Add to sidebar navigation in `components/layout/Sidebar.tsx`
-4. Add any new components to appropriate folder
+3. Add to sidebar navigation in `components/layout/sidebar.tsx`
+4. Use NGX components from `components/ngx/`
 
-### Adding a new API Endpoint
+### Adding a New API Endpoint
 
 1. Create/update router in `apps/api/routers/`
 2. Define Pydantic models in `apps/api/models/`
-3. Register router in `main.py`
-4. Update OpenAPI docs if needed
-5. Add tests in `tests/api/`
+3. Register router in `main.py`:
+   ```python
+   app.include_router(myrouter.router, prefix="/api/v1/myroute", tags=["MyRoute"])
+   ```
 
-### Connecting a New Repository
+### Running a Scan Programmatically
 
-1. User adds via `/repos` in dashboard
-2. GitHub App gets installed on repo
-3. Webhook receiver creates entry in `sentinel_repos`
-4. Repo available for scans
+```python
+from apps.api.services.sentinel.orchestrator import run_sentinel_scan
 
-## Environment
-
-Required environment variables:
-
-```bash
-# Dashboard
-NEXT_PUBLIC_SUPABASE_URL=       # Supabase project URL
-NEXT_PUBLIC_SUPABASE_ANON_KEY=  # Supabase anon key
-NEXT_PUBLIC_API_URL=            # FastAPI backend URL
-
-# API
-SUPABASE_URL=                   # Supabase project URL
-SUPABASE_SERVICE_KEY=           # Supabase service key (admin)
-ANTHROPIC_API_KEY=              # Claude API key
-GITHUB_APP_ID=                  # GitHub App ID
-GITHUB_APP_PRIVATE_KEY=         # GitHub App private key (base64)
-GITHUB_WEBHOOK_SECRET=          # Webhook signature secret
-SLACK_WEBHOOK_URL=              # Slack incoming webhook (optional)
+async for message in run_sentinel_scan("security", ["./my-repo"]):
+    print(message)
 ```
+
+### Using Claude Skills
+
+The project includes an `ngx-design-system` skill for UI development. See `.claude/skills/ngx-design-system/SKILL.md` for the complete design system reference.
+
+## Key Files Reference
+
+| File | Purpose |
+|------|---------|
+| `apps/api/services/sentinel/orchestrator.py` | Main agent coordinator |
+| `apps/api/services/sentinel/sdk/agent.py` | Agent execution logic |
+| `apps/api/services/sentinel/hooks.py` | Security guardrails |
+| `apps/api/services/sentinel/agents/*.py` | Individual agent definitions |
+| `apps/dashboard/app/page.tsx` | Main dashboard |
+| `apps/dashboard/components/ngx/*.tsx` | NGX Design System |
+| `apps/dashboard/hooks/use-sse-scan.ts` | Real-time scan streaming |
+| `agents.yaml` | Agent registry configuration |
 
 ## Gotchas & Warnings
 
-⚠️ **Agent Sandboxing**: Always run agents with sandboxing enabled in production. Never allow arbitrary bash commands without validation.
+- **Agent Sandboxing**: Always run agents with sandboxing enabled in production. The hooks system blocks dangerous commands but is not foolproof.
 
-⚠️ **GitHub Rate Limits**: GitHub API has rate limits (5000/hour). Use pagination and caching.
+- **Token Costs**: Full scans can use 500K+ tokens (~$5). Use "quick" scans for routine checks.
 
-⚠️ **Token Costs**: Full scans can use 500K+ tokens (~$5). Use "quick" scans for routine checks.
+- **Rate Limits**: Hooks enforce per-tool rate limits. Bash: 30/min, WebSearch: 20/min.
 
-⚠️ **Supabase RLS**: All tables have Row Level Security. Service key bypasses RLS - use carefully.
+- **GitHub Rate Limits**: GitHub API has rate limits (5000/hour). Use pagination and caching.
 
-⚠️ **Next.js App Router**: Default is Server Components. Add 'use client' only when using hooks/browser APIs.
+- **Supabase RLS**: All tables have Row Level Security. Service key bypasses RLS.
 
-⚠️ **Vercel Edge Functions**: Dashboard API routes run on Edge. Don't use Node.js-specific APIs.
+- **Next.js App Router**: Default is Server Components. Add `'use client'` only when using hooks/browser APIs.
 
-## External Services
-
-| Service | Purpose | Docs |
-|---------|---------|------|
-| Anthropic | Claude Agent SDK | https://docs.anthropic.com |
-| Supabase | Database + Auth | https://supabase.com/docs |
-| Vercel | Dashboard hosting | https://vercel.com/docs |
-| GitHub | Repository integration | https://docs.github.com |
+- **Design System**: Always use #6D00FF (violet) as primary color. Never cyan/blue.
 
 ## Git Workflow
 
 - Branch naming: `feat/description`, `fix/description`, `chore/description`
 - Commit format: `type(scope): message` (conventional commits)
-- PR process: Create PR → SENTINEL runs → Review → Merge
+- PR process: Create PR -> SENTINEL runs security scan -> Review -> Merge
 
 ## Deployment
 
@@ -298,13 +421,11 @@ gcloud run deploy sentinel-api --source .
 supabase db push
 ```
 
-## Key Files Reference
+## External Services
 
-| File | Purpose |
-|------|---------|
-| `apps/api/services/sentinel/orchestrator.py` | Main agent coordinator |
-| `apps/api/services/sentinel/agents/*.py` | Individual agent definitions |
-| `apps/dashboard/app/page.tsx` | Main dashboard |
-| `apps/dashboard/components/layout/Sidebar.tsx` | Navigation |
-| `apps/dashboard/lib/api.ts` | API client |
-| `supabase/migrations/*.sql` | Database schema |
+| Service | Purpose | Docs |
+|---------|---------|------|
+| Anthropic | Claude API | https://docs.anthropic.com |
+| Supabase | Database + Auth | https://supabase.com/docs |
+| Vercel | Dashboard hosting | https://vercel.com/docs |
+| GitHub | Repository integration | https://docs.github.com |
